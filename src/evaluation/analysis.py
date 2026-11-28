@@ -110,16 +110,28 @@ def check_length_shortcut(df: pd.DataFrame) -> dict:
     return stats
 
 
-def check_date_reliability(df: pd.DataFrame, date_col: str = "published_date") -> dict:
-    """Audited directly from raw data — replaces the unverified historical claim."""
+def check_date_reliability(
+    df: pd.DataFrame,
+    date_col: str = "published_date",
+    as_of_timestamp: str = "2026-01-01T00:00:00Z",
+) -> dict:
+    """Audited directly from raw data using a deterministic as_of_timestamp cutoff."""
+    from src.data.loader import parse_dates_utc
+
     total = len(df)
-    dates = pd.to_datetime(df[date_col], errors="coerce", utc=True)
+    dates = parse_dates_utc(df[date_col])
+    cutoff = pd.Timestamp(as_of_timestamp)
+    if cutoff.tzinfo is None:
+        cutoff = cutoff.tz_localize("UTC")
+    else:
+        cutoff = cutoff.tz_convert("UTC")
     missing = int(dates.isna().sum())
     parsed_valid = int((~dates.isna()).sum())
-    future = int(((dates > pd.Timestamp.now(tz="UTC")) & dates.notna()).sum())
+    future = int(((dates > cutoff) & dates.notna()).sum())
 
     report = {
         "total_articles": total,
+        "as_of_timestamp": cutoff.isoformat(),
         "missing_or_invalid_dates": missing,
         "missing_pct": missing / max(1, total),
         "parseable_dates": parsed_valid,
@@ -132,11 +144,11 @@ def check_date_reliability(df: pd.DataFrame, date_col: str = "published_date") -
         report["unique_dates"] = int(valid.nunique())
         report["monthly_coverage"] = {
             str(period): int(cnt)
-            for period, cnt in valid.dt.to_period("M").value_counts().sort_index().items()
+            for period, cnt in valid.dt.tz_localize(None).dt.to_period("M").value_counts().sort_index().items()
         }
     print(f"Dates audited: {parsed_valid}/{total} parseable ({report['missing_pct']:.2%} missing/invalid)")
     if len(valid):
-        print(f"Range: {valid.min().date()} → {valid.max().date()} | unique: {report['unique_dates']}")
+        print(f"Range: {valid.min().date()} -> {valid.max().date()} | unique: {report['unique_dates']}")
     return report
 
 

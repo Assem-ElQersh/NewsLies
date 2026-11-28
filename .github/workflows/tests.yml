@@ -1,0 +1,57 @@
+name: Python Research Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  unit-and-data-contract-tests:
+    name: Unit & Data-Contract Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -r requirements.txt
+      - name: Run unit and data-contract tests
+        run: |
+          python -m pytest tests/test_label_mapping.py tests/test_splits_duplicates.py tests/test_fingerprint.py tests/test_temporal_splits.py tests/test_statistical.py -v
+
+  integration-and-cli-tests:
+    name: Integration, Model & Config Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -r requirements.txt
+      - name: Run integration test suite
+        run: |
+          python -m pytest tests/ -v
+      - name: Verify CLI entry points and ONNX deployment bundle
+        run: |
+          python -m src.data.splits --help
+          python -m src.models.train_classical --help
+          python -m src.models.train_transformer --help
+          python -m src.evaluation.probes --help
+          python -m src.evaluation.interventions --help
+          python -m src.evaluation.statistical --help
+          python -m src.inference.benchmark --model-dir docs --n 10

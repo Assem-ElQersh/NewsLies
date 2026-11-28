@@ -1,0 +1,5 @@
+{
+  "temperature": 1.0,
+  "split_fitted_on": "validation",
+  "note": "Validation-fitted temperature scaling parameter for post-hoc logit calibration."
+}

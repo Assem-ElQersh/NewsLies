@@ -7,6 +7,8 @@ from src.data.splits import (
     _assign_units_to_splits,
     _unit_keys,
     random_split,
+    source_disjoint_split,
+    validate_split_invariants,
 )
 
 
@@ -24,12 +26,31 @@ def _make_dummy_dataset(n: int = 100, seed: int = 42) -> pd.DataFrame:
     })
 
 
+def _make_multi_source_dataset(n_sources: int = 18, per_source: int = 10) -> pd.DataFrame:
+    labels_cycle = ["credible", "not credible", "undecided"]
+    rows = []
+    idx = 0
+    for s in range(1, n_sources + 1):
+        lbl = labels_cycle[(s - 1) % 3]
+        for j in range(per_source):
+            rows.append({
+                "article_id": f"art_{idx:04d}",
+                "source": f"source_{s}",
+                "label": lbl,
+                "title": f"عنوان خبر {idx}",
+                "text": f"نص الخبر التفصيلي رقم {idx}",
+                "dup_group_id": None,
+                "near_duplicate_cluster_id": -1,
+            })
+            idx += 1
+    return pd.DataFrame(rows)
+
+
 def test_exact_duplicates_identical_labels():
     """The mechanistic justification for this step is: verifying that exact-duplicate
     articles with identical labels are assigned to the exact same split partition.
     """
     df = _make_dummy_dataset(60)
-    # Assign duplicate group to rows 5, 6, 7 with identical label
     df.loc[[5, 6, 7], "dup_group_id"] = "dup_alpha"
     df.loc[[5, 6, 7], "label"] = "credible"
 
@@ -54,7 +75,6 @@ def test_exact_duplicates_conflicting_labels():
     strictly indivisible and do not leak across train, validation, or test partitions.
     """
     df = _make_dummy_dataset(80)
-    # Rows 10 and 11 share exact duplicate group but have conflicting labels
     df.loc[[10, 11], "dup_group_id"] = "dup_conflict"
     df.at[10, "label"] = "credible"
     df.at[11, "label"] = "not credible"
@@ -115,9 +135,7 @@ def test_transitive_connected_components():
     All three must belong to the same split.
     """
     df = _make_dummy_dataset(70)
-    # Row 40 and 41 connected by exact dup
     df.loc[[40, 41], "dup_group_id"] = "dup_transitive"
-    # Row 41 and 42 connected by near dup
     df.loc[[41, 42], "near_duplicate_cluster_id"] = 303
     df.at[40, "label"] = "credible"
     df.at[41, "label"] = "not credible"
@@ -183,7 +201,6 @@ def test_all_units_indivisible_invariant():
     for EVERY unit present in the dataset, its member rows share exactly one split.
     """
     df = _make_dummy_dataset(120)
-    # Add multiple diverse clusters
     df.loc[[0, 1, 2], "dup_group_id"] = "dup_1"
     df.loc[[10, 11], "dup_group_id"] = "dup_2"
     df.loc[[20, 21, 22, 23], "near_duplicate_cluster_id"] = 10
@@ -236,7 +253,81 @@ def test_unassigned_duplicate_groups():
     df.loc[[5, 6], "dup_group_id"] = "nan"
 
     units = _unit_keys(df)
-    # None of rows 0..6 should share a unit key with each other because they lack 'dup_' prefix
     sample_units = [units[i] for i in range(7)]
     assert len(set(sample_units)) == 7, f"Unassigned groups merged into spurious clusters: {sample_units}"
 
+
+def test_source_disjoint_cross_publisher_exact_duplicates():
+    """The mechanistic justification for this step is: verifying that syndicated exact
+    duplicate articles appearing across different publishers link those publishers into
+    an indivisible source component so source_disjoint_split never places the same
+    duplicate cluster into both train and test.
+    """
+    df = _make_multi_source_dataset(n_sources=18, per_source=10)
+    # Syndicate duplicate group 17 across source_1 (row 0) and source_2 (row 10)
+    df.loc[[0, 10], "dup_group_id"] = "dup_syndicated_17"
+
+    for seed in [13, 42, 71, 101]:
+        train, val, test = source_disjoint_split(
+            df, seed=seed, num_candidates=300, class_tolerance=0.15
+        )
+        split_map = {i: "train" for i in train.index}
+        split_map.update({i: "val" for i in val.index})
+        split_map.update({i: "test" for i in test.index})
+
+        assert split_map[0] == split_map[10], (
+            f"Seed {seed}: Cross-publisher duplicate leaked across splits in source_disjoint_split!"
+        )
+        inv = validate_split_invariants(
+            train, val, test, split_name="source_disjoint", full_df=df, check_source_disjoint=True
+        )
+        assert inv["duplicate_groups_crossing_splits"] == 0
+        assert inv["source_overlap_count"] == 0
+
+
+def test_source_disjoint_cross_publisher_near_duplicates():
+    """The mechanistic justification for this step is: verifying that near-duplicate
+    clusters spanning multiple publishers remain strictly contained within one partition
+    during source_disjoint_split.
+    """
+    df = _make_multi_source_dataset(n_sources=18, per_source=10)
+    # Link source_3 (row 20), source_6 (row 50), and source_9 (row 80) via near-dup cluster 555
+    df.loc[[20, 50, 80], "near_duplicate_cluster_id"] = 555
+
+    train, val, test = source_disjoint_split(
+        df, seed=42, num_candidates=300, class_tolerance=0.15
+    )
+    split_map = {i: "train" for i in train.index}
+    split_map.update({i: "val" for i in val.index})
+    split_map.update({i: "test" for i in test.index})
+
+    assert len({split_map[20], split_map[50], split_map[80]}) == 1
+
+
+def test_source_disjoint_infeasible_linked_component_raises():
+    """The mechanistic justification for this step is: verifying that if cross-publisher
+    duplicate links bind too many publishers into a single giant component to satisfy
+    3-way splitting or class tolerance, source_disjoint_split fails loudly rather than
+    silently leaking duplicates.
+    """
+    df = _make_multi_source_dataset(n_sources=6, per_source=5)
+    # Link all 6 sources into a single giant duplicate cluster
+    df.loc[[0, 5, 10, 15, 20, 25], "dup_group_id"] = "dup_giant_all"
+
+    with pytest.raises(RuntimeError, match="connected source components"):
+        source_disjoint_split(df, seed=42, num_candidates=50, class_tolerance=0.05)
+
+
+def test_validate_split_invariants_detects_violations():
+    """The mechanistic justification for this step is: verifying that the global
+    validate_split_invariants validator explicitly raises ValueError when a split contains
+    cross-partition duplicates or publisher overlap.
+    """
+    df = _make_multi_source_dataset(n_sources=6, per_source=5)
+    df.loc[[0, 25], "dup_group_id"] = "dup_leak"
+    tr = df.iloc[:15].copy()
+    va = df.iloc[15:20].copy()
+    te = df.iloc[20:].copy()
+
+    with pytest.raises(ValueError, match="duplicate containment"):
+        validate_split_invariants(tr, va, te, split_name="corrupted_split")

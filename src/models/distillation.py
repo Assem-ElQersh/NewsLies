@@ -1,3 +1,5 @@
+import inspect
+import os
 import torch
 import torch.nn as nn
 
@@ -5,8 +7,7 @@ from src.training.losses import distillation_loss
 
 
 class SmallTransformerStudent(nn.Module):
-    """Compact HF-encoder student. Pass any small checkpoint name via config;
-    verify availability before benchmarking (no model is invented here)."""
+    """Compact HF-encoder student."""
 
     def __init__(self, model_name: str, num_classes: int = 3, dropout: float = 0.1):
         super().__init__()
@@ -33,14 +34,26 @@ def freeze_bottom_layers(model: nn.Module, n_layers_to_freeze: int):
 
 
 class DistillationTrainer:
-    """alpha * CE(hard) + (1-alpha) * KL(student || teacher) * T^2.
-
-    Teacher must produce logits under the same tokenization as the student.
+    """The mechanistic justification for this step is: decoupling teacher and student
+    token representations via paired batch routing allows a subword-tokenized Transformer
+    teacher to supervise a word-indexed BiGRU student without vocabulary ID mismatch or
+    out-of-bounds embedding lookups.
     """
 
-    def __init__(self, student, teacher, train_loader, val_loader, device,
-                 alpha=0.5, T=4.0, lr=2e-3, max_grad_norm=1.0, use_amp=True,
-                 monitor="macro_f1"):
+    def __init__(
+        self,
+        student,
+        teacher,
+        train_loader,
+        val_loader,
+        device,
+        alpha: float = 0.5,
+        T: float = 4.0,
+        lr: float = 2e-3,
+        max_grad_norm: float = 1.0,
+        use_amp: bool = True,
+        monitor: str = "macro_f1",
+    ):
         self.student = student.to(device)
         self.teacher = teacher.to(device)
         self.teacher.eval()
@@ -56,28 +69,73 @@ class DistillationTrainer:
         self.use_amp = use_amp and device.type == "cuda"
         self.scaler = torch.amp.GradScaler(enabled=self.use_amp)
         self.optimizer = torch.optim.AdamW(
-            [p for p in self.student.parameters() if p.requires_grad], lr=lr)
+            [p for p in self.student.parameters() if p.requires_grad], lr=lr
+        )
         self.monitor = monitor
         self.history = []
         self.save_path = None
 
-    def _batch_fields(self, batch):
-        return (batch["input_ids"].to(self.device),
-                batch["attention_mask"].to(self.device),
-                batch["labels"].to(self.device))
+    def _unpack_paired_batch(self, batch):
+        """Extract teacher and student inputs from either PairedDistillationDataset,
+        TransformerDataset, or ClassicalDataset tuple batches.
+        """
+        if isinstance(batch, dict):
+            if "teacher_input_ids" in batch and "student_input_ids" in batch:
+                t_ids = batch["teacher_input_ids"].to(self.device)
+                t_mask = batch["teacher_attention_mask"].to(self.device)
+                s_ids = batch["student_input_ids"].to(self.device)
+                s_mask = (
+                    batch["student_attention_mask"].to(self.device)
+                    if "student_attention_mask" in batch and batch["student_attention_mask"] is not None
+                    else None
+                )
+                labels = batch["labels"].to(self.device)
+                return t_ids, t_mask, s_ids, s_mask, labels
+            if "input_ids" in batch:
+                ids = batch["input_ids"].to(self.device)
+                mask = (
+                    batch["attention_mask"].to(self.device)
+                    if "attention_mask" in batch and batch["attention_mask"] is not None
+                    else None
+                )
+                labels = batch["labels"].to(self.device)
+                return ids, mask, ids, mask, labels
+        if isinstance(batch, (tuple, list)) and len(batch) == 2:
+            s_ids, labels = batch
+            s_ids = s_ids.to(self.device)
+            labels = labels.to(self.device)
+            return None, None, s_ids, None, labels
+        raise ValueError(f"Unsupported distillation batch format: {type(batch)}")
+
+    def _forward_student(self, student_ids, student_mask=None):
+        sig = inspect.signature(self.student.forward)
+        params = list(sig.parameters.values())
+        accepts_varargs = any(
+            p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+            for p in params
+        )
+        if accepts_varargs or len(params) >= 2:
+            return self.student(student_ids, student_mask)
+        return self.student(student_ids)
 
     def train_epoch(self):
         self.student.train()
+        self.teacher.eval()
         total = 0.0
         for batch in self.train_loader:
-            ids, mask, labels = self._batch_fields(batch)
+            t_ids, t_mask, s_ids, s_mask, labels = self._unpack_paired_batch(batch)
+            if t_ids is None:
+                raise ValueError(
+                    "Distillation training requires teacher_input_ids (use PairedDistillationDataset)."
+                )
             with torch.no_grad():
                 with torch.autocast(self.device.type, enabled=self.use_amp):
-                    teacher_logits = self.teacher(ids, mask).float()
+                    teacher_logits = self.teacher(t_ids, t_mask).float()
             with torch.autocast(self.device.type, enabled=self.use_amp):
-                student_logits = self.student(ids, mask).float()
+                student_logits = self._forward_student(s_ids, s_mask).float()
             loss, _, _ = distillation_loss(
-                student_logits, teacher_logits, labels, self.alpha, self.T)
+                student_logits, teacher_logits, labels, self.alpha, self.T
+            )
             self.optimizer.zero_grad(set_to_none=True)
             self.scaler.scale(loss).backward()
             self.scaler.unscale_(self.optimizer)
@@ -94,13 +152,13 @@ class DistillationTrainer:
         self.student.eval()
         preds, labels_all = [], []
         for batch in loader:
-            ids, mask, labels = self._batch_fields(batch)
-            out = self.student(ids, mask)
+            _, _, s_ids, s_mask, labels = self._unpack_paired_batch(batch)
+            out = self._forward_student(s_ids, s_mask)
             preds.extend(out.argmax(dim=1).cpu().tolist())
             labels_all.extend(labels.cpu().tolist())
         return compute_metrics(labels_all, preds)
 
-    def fit(self, epochs, save_path="student_best.pt", patience=3):
+    def fit(self, epochs: int, save_path: str = "student_best.pt", patience: int = 3):
         self.save_path = save_path
         best = -float("inf")
         patience_counter = 0
@@ -109,22 +167,30 @@ class DistillationTrainer:
             tl = self.train_epoch()
             m = self.evaluate(self.val_loader)
             score = m[self.monitor]
-            improved = score > best
+            improved = (not torch.isnan(torch.tensor(score))) and (score > best)
             if improved:
                 best = score
-                best_state = {k: v.detach().cpu().clone()
-                              for k, v in self.student.state_dict().items()}
+                best_state = {
+                    k: v.detach().cpu().clone()
+                    for k, v in self.student.state_dict().items()
+                }
                 patience_counter = 0
             else:
                 patience_counter += 1
-            print(f"[distill] Epoch {epoch + 1}/{epochs} | loss {tl:.4f} | "
-                  f"val {self.monitor} {score:.4f}{' *' if improved else ''}")
+            print(
+                f"[distill] Epoch {epoch + 1}/{epochs} | loss {tl:.4f} | "
+                f"val {self.monitor} {score:.4f}{' *' if improved else ''}"
+            )
             if patience_counter >= patience:
                 print(f"Early stopping (best epoch {epoch + 1 - patience_counter}).")
                 break
-        if best_state is not None:
-            self.student.load_state_dict(best_state)
-            if save_path:
-                torch.save({"model_state_dict": best_state,
-                            "val_" + self.monitor: best}, save_path)
+        if best_state is None:
+            raise RuntimeError("Distillation failed to produce a valid improving student checkpoint.")
+        self.student.load_state_dict(best_state)
+        if save_path:
+            os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
+            torch.save(
+                {"model_state_dict": best_state, "val_" + self.monitor: float(best)},
+                save_path,
+            )
         return best

@@ -1,27 +1,44 @@
 # Feature Interventions and Ablations Configuration for NewsLies Paper 1
-# The mechanistic justification for this step is: Specifying causal intervention parameters to strip, mask, or ablate superficial features at test time, isolating whether model performance relies on publisher tokens, named entities, or structural text components.
+# The mechanistic justification for this step is: Specifying deterministic surface feature perturbation parameters (publisher stripping, boilerplate removal, entity masking, orthographic normalization, polarity inversion, and structural ablations) to measure prediction sensitivity to superficial vs. semantic signals.
 
 interventions:
   publisher_stripping:
     enabled: true
     regex_patterns:
-      - "(?:رويترز|أ ف ب|سبوتنيك|اليوم السابع|الجزيرة|العربية|بي بي سي|وكالة أنباء|سانا|واس)"
-      - "(?:كتب|تقرير|متابعة|تصوير|تحرير)[:\\s]+[\\u0600-\\u06FF\\s]+"
+      - "(?:رويترز|أ ف ب|سبوتنيك|اليوم السابع|الجزيرة|العربية|بي بي سي|وكالة أنباء|وكالة الأنباء|سانا|واس|بترا|كونا|قنا|وام|مينا)"
+      - "(?:كتب|تقرير|متابعة|تصوير|تحرير|متابعات|خاص)[:\\s]+[\\u0600-\\u06FF\\s]{1,35}"
     replace_token: "[STRIPPED_SOURCE]"
+
+  boilerplate_stripping:
+    enabled: true
+    regex_patterns:
+      - "(?:تابعونا|حمل تطبيق|اشترك الآن|تابعنا على|المزيد من الأخبار|إقرأ أيضا|اقرأ أيضاً)[^.\\n]*"
+    replace_token: " "
 
   named_entity_masking:
     enabled: true
     ner_model: "CAMeL-Lab/bert-base-arabic-camelbert-msa-ner"
+    fallback_mode: "deterministic_gazetteer_and_morphology"
     target_entity_types:
       - PERS
       - ORG
       - LOC
     mask_token: "[MASK]"
 
+  orthographic_normalization:
+    enabled: true
+    normalize_alef: true
+    normalize_ya: true
+    normalize_ta_marbuta: true
+    strip_tashkeel: true
+
   polarity_inversion:
     enabled: true
     lexicon_path: "data/lexicons/arabic_sentiment_lexicon.tsv"
-    action: "mask"
+    action: "invert"
+    supported_actions:
+      - invert
+      - mask
     mask_token: "[NEUTRAL]"
 
   structural_ablations:

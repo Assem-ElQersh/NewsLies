@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "newslies"
+version = "2.1.0"
+description = "Arabic News Credibility Classification under Weak Source-Derived Supervision"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10,<3.14"
+authors = [
+  { name = "Assem ElQersh", email = "assem.esmail@ejust.edu.eg" }
+]
+dependencies = [
+  "torch>=2.0.0,<3.0.0",
+  "transformers>=4.35.0,<6.0.0",
+  "scikit-learn>=1.3.0,<2.0.0",
+  "pandas>=2.0.0,<3.0.0",
+  "numpy>=1.24.0,<3.0.0",
+  "matplotlib>=3.7.0,<4.0.0",
+  "seaborn>=0.12.0,<1.0.0",
+  "tqdm>=4.65.0,<5.0.0",
+  "nltk>=3.8.1,<4.0.0",
+  "onnx>=1.14.0,<2.0.0",
+  "onnxruntime>=1.15.0,<2.0.0",
+  "datasketch>=1.6.4,<3.0.0",
+  "captum>=0.6.0,<1.0.0",
+  "pyarabic>=0.6.15,<1.0.0",
+  "pyarrow>=12.0.0,<25.0.0",
+  "PyYAML>=6.0,<7.0",
+  "joblib>=1.3.0,<2.0.0",
+  "jupytext>=1.16.0,<2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0,<9.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-v"

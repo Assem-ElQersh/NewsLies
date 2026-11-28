@@ -21,8 +21,15 @@ splits:
   temporal:
     ratios: [0.70, 0.10, 0.20]
     max_missing_date_pct: 0.05
+    min_coverage: 0.40
+    as_of_timestamp: "2026-01-01T00:00:00Z"
+    boundary_policy: "exclude"
   source_temporal:
     test_article_target: 0.20
+    num_candidates: 300
+    min_coverage: 0.40
+    as_of_timestamp: "2026-01-01T00:00:00Z"
+    boundary_policy: "exclude"
 
 duplicates:
   exact_hash_normalize_lowercase: true
@@ -36,6 +43,6 @@ cleaning:
   max_html_density: 0.3
 
 evaluation:
-  bootstrap_n: 1000
+  bootstrap_n: 10000
   bootstrap_alpha: 0.05
   calibration_bins: 15

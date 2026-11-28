@@ -1,15 +1,15 @@
 # Controlled Experiment Plan for Paper 1: Benchmark Protocol and Shortcut Learning in Arabic News Credibility
 
-The mechanistic justification for this step is: Establishing a strictly controlled, multi-seed experimental protocol across four evaluation regimes and five feature interventions to isolate publisher-identity shortcut learning from bona fide textual credibility reasoning, resolving the confounders present in historical evaluations.
+The mechanistic justification for this step is: Establishing a strictly controlled, multi-seed experimental protocol across four evaluation regimes, six feature interventions, and seen-publisher diagnostic probes to isolate publisher-identity shortcut learning from generalizable credibility classification, resolving the confounders present in historical evaluations.
 
 ---
 
 ## 1. Executive Protocol Overview
 
-Paper 1 investigates the degree to which deep neural classifiers trained on weakly supervised Arabic news datasets rely on publisher-specific stylistic and lexical signatures rather than domain-generalizable credibility signals.
+Paper 1 investigates the degree to which neural and classical classifiers trained on weakly supervised Arabic news datasets rely on publisher-specific stylistic and lexical signatures rather than domain-generalizable credibility signals.
 
 ### Formal Task Definitions
-- **Task A (Source-Induced Credibility Classification):** Predict the publisher-derived credibility tier $y \in \{\text{credible}, \text{not credible}, \text{undecided}\}$ for an article $x$ where training and testing sets share the same publisher distribution:
+- **Task A (Source-Induced Credibility Classification):** Predict the publisher-derived credibility tier $y \in \{\text{credible}, \text{not credible}, \text{undecided}\}$ (mapped canonically via `LABEL_TO_ID = {"credible": 0, "not credible": 1, "undecided": 2}`) for an article $x$ where training and testing sets share the same publisher distribution:
   $$P_{\text{train}}(S) = P_{\text{test}}(S)$$
 - **Task B (Cross-Source Credibility Generalization):** Predict publisher-derived credibility tier $y$ for an article $x$ where test publishers are strictly disjoint from training publishers:
   $$\text{Supp}(S_{\text{train}}) \cap \text{Supp}(S_{\text{test}}) = \emptyset$$
@@ -21,37 +21,35 @@ Paper 1 investigates the degree to which deep neural classifiers trained on weak
 
 ## 2. Formal Hypotheses
 
-- **Hypothesis 1 (Publisher Leakage Hypothesis):**
-  Models evaluated under Random Stratified splits exploit publisher-specific lexical and stylistic markers to predict weak labels. When evaluated under Source-Disjoint splits with controlled training budgets and identical sequence lengths, Macro-F1 drops by $\Delta \ge 0.25$, and linear probes can predict publisher identity from frozen representations with top-1 accuracy $> 0.85$.
+- **Hypothesis 1 (Publisher Dependence Hypothesis):**
+  Models evaluated under Random Stratified splits exploit publisher-specific lexical and stylistic markers to predict weak labels. When evaluated under Source-Disjoint splits with controlled training budgets and identical sequence lengths, Macro-F1 drops substantially ($\Delta \ge 0.25$), while linear probes trained and evaluated on held-out articles from *seen* publishers decode publisher identity (`source`) from frozen representations with top-1 accuracy $> 0.85$.
 - **Hypothesis 2 (Temporal Drift Hypothesis):**
   Models trained on historical articles experience significant performance degradation when evaluated on strictly future articles ($\Delta_{\text{temporal}} \ge 0.10$), driven by vocabulary shift, evolving news events, and changing editorial stances.
 - **Hypothesis 3 (Context Length Confounding Hypothesis):**
-  The historical performance gap between Random Stratified (0.878) and Source-Disjoint (0.370) splits was substantially confounded by sequence truncation (512 vs 128 tokens) and sample budget (365k vs 50k articles). When controlled to identical budgets, the true generalization gap narrows.
-- **Hypothesis 4 (Named Entity and Metadata Shortcut Hypothesis):**
-  Masking named entities and removing publisher self-mentions degrades in-distribution performance (Task A) significantly more than out-of-distribution performance (Task B), proving that in-distribution accuracy relies heavily on specific entity co-occurrences.
-- **Hypothesis 5 (Calibration and Overconfidence Hypothesis):**
-  Models evaluated out-of-distribution (Source-Disjoint and Temporal) exhibit severe miscalibration, with Expected Calibration Error (ECE) increasing by at least $2\times$ over in-distribution splits, requiring post-hoc temperature scaling.
+  The historical performance gap between Random Stratified (0.878) and Source-Disjoint (0.370) splits was confounded by sequence truncation (512 vs 128 tokens) and sample budget (365k vs 50k articles). When controlled to identical budgets and sequence lengths, the true generalization gap can be isolated without budget bias.
+- **Hypothesis 4 (Surface Perturbation Sensitivity Hypothesis):**
+  Masking named entities and stripping explicit publisher markers degrades in-distribution performance (Task A) more strongly than out-of-distribution performance (Task B), indicating sensitivity to surface entity and newsroom co-occurrences.
+- **Hypothesis 5 (Calibration and Selective Abstention Hypothesis):**
+  Models evaluated out-of-distribution (Source-Disjoint and Temporal) exhibit elevated Expected Calibration Error (ECE) and Maximum Calibration Error (MCE) relative to in-distribution evaluation, requiring post-hoc validation temperature scaling and selective risk-coverage abstention analysis.
 
 ---
 
 ## 3. Split Regimes and Evaluation Partitions
 
-Each model is evaluated across four strictly constructed partitions generated with cryptographic split fingerprinting:
+Each model is evaluated across four partitions generated by `src/data/splits.py` and verified by `validate_split_invariants()`, with complete `(train, val, test)` membership encoded in a full 64-character (256-bit) SHA-256 fingerprint (`fingerprint_partitions()`):
 
-1. **Random Stratified Partition (In-Distribution Baseline):**
+1. **Random Stratified Partition (`rand` -- In-Distribution Baseline):**
    - Ratios: 64% Train, 16% Validation, 20% Test.
-   - Stratification: Preserves class balance across all splits.
-   - Constraint: Exact duplicates and near-duplicate clusters (DSU connected components) must land entirely within a single partition.
-2. **Source-Disjoint Partition (Task B Generalization):**
-   - Partitioning: Publisher-level disjoint assignment using candidate generation and class-ratio divergence tolerance ($\le 0.03$).
-   - Constraint: $\text{Publishers}(\text{Train}) \cap \text{Publishers}(\text{Val}) = \emptyset$, $\text{Publishers}(\text{Train}) \cap \text{Publishers}(\text{Test}) = \emptyset$, $\text{Publishers}(\text{Val}) \cap \text{Publishers}(\text{Test}) = \emptyset$.
-   - Indivisible duplicate clusters assigned atomically to avoid cross-split cluster leakage.
-3. **Temporal Partition (Chronological Drift):**
-   - Partitioning: Articles ordered chronologically by validated publication timestamp.
+   - Constraint: Exact duplicates (`dup_group_id`) and near-duplicate clusters (`near_duplicate_cluster_id`) unified via Disjoint-Set Union (DSU) connected components must land entirely within a single partition.
+2. **Source-Disjoint Partition (`src` -- Task B Generalization):**
+   - Partitioning: Publisher-level disjoint assignment over duplicate-linked source components (`_source_connected_components`) using projected class-deviation penalty scoring and class-ratio divergence tolerance ($\le 0.03$).
+   - Constraint: Zero publisher overlap and zero cross-publisher duplicate cluster leakage across `train`, `val`, and `test`.
+3. **Temporal Partition (`tmp` -- Chronological Drift):**
+   - Partitioning: Articles filtered against deterministic snapshot cutoff `as_of_timestamp = "2026-01-01T00:00:00Z"` and ordered chronologically by validated publication timestamp.
    - Ratios: 70% Train (earliest), 10% Validation (middle), 20% Test (strictly future).
-   - Pre-condition: Missing, unparseable, and future dates filtered with exact attrition reporting.
-4. **Source-Temporal Partition (Dual Orthogonal Stress Test):**
-   - Partitioning: Split by publisher *and* by publication window. Test partition consists exclusively of unseen publishers observed strictly in the future period.
+   - Boundary-crossing duplicate clusters are excluded (`boundary_policy="exclude"`) rather than moved out of chronological order, preserving $\max(t_{\text{train}}) \le \min(t_{\text{val}}) \le \max(t_{\text{val}}) \le \min(t_{\text{test}})$.
+4. **Source-Temporal Partition (`st` -- Dual Orthogonal Stress Test):**
+   - Partitioning: Duplicate-disjoint source components allocated across `num_candidates = 300` trials to `test_sources`, with `train` ($t < \text{cutoff}$), `val` ($t \ge \text{cutoff}$), and `test` ($s \in \text{test\_sources}, t \ge t_{\text{val\_start}}$), excluding boundary-straddling duplicate clusters.
 
 ---
 
@@ -59,139 +57,98 @@ Each model is evaluated across four strictly constructed partitions generated wi
 
 | Baseline ID | Architecture Class | Checkpoint / Implementation | Parameter Count | Context Lengths Evaluated |
 | :--- | :--- | :--- | :--- | :--- |
-| **E0** | Majority Baseline | Constant mode predictor | 0 | N/A |
-| **E1** | Classical N-gram | TF-IDF (word 1-3 grams, char 3-5 grams) + Logistic Regression / Linear SVM | $\sim 500\text{k}$ features | Full text |
-| **E2** | Recurrent Neural | BiGRU / LSTM with Word2Vec / FastText Arabic embeddings | $\sim 15\text{M}$ | 128, 256, 512 |
-| **E3** | Domain Transformer | AraBERTv0.2-base (`aubmindlab/bert-base-arabertv02`) | $110\text{M}$ | 128, 256, 512 |
-| **E4** | Dialectal Transformer | MARBERT (`UBC-NLP/MARBERT`) | $163\text{M}$ | 128, 256, 512 |
-| **E5** | Multi-Genre Transformer | CAMeLBERT-MSA (`CAMeL-Lab/bert-base-arabic-camelbert-msa`) | $110\text{M}$ | 128, 256, 512 |
-| **E6** | Multilingual Reference | XLM-RoBERTa-base (`xlm-roberta-base`) | $278\text{M}$ | 128, 256, 512 |
-| **E7** | Hierarchical Architecture | Chunked Transformer Encoders (Frozen) + Attention Pooling Head | $115\text{M}$ | $4 \times 256 = 1024$ |
+| **E0** | Majority Baseline | Constant mode predictor (`src/models/train_classical.py`) | 0 | N/A |
+| **E1** | Classical N-gram | TF-IDF (word 1-2 grams, char 3-5 grams) + LinearSVC / LogReg (`configs/tfidf.yaml`) | ~80k features | Full text |
+| **E2** | Recurrent Neural (LSTM) | `LSTMClassifier` (`configs/lstm.yaml`) | ~3.1M | 128, 256, 512 |
+| **E3** | Recurrent + Attention | `BiGRUAttention` (`configs/bigru.yaml`) | ~9.3M | 128, 256, 512 |
+| **E4** | Domain Transformer | AraBERTv0.2-base (`aubmindlab/bert-base-arabertv02`, `configs/arabert_v02.yaml`) | 110M | 128, 256, 512 |
+| **E5** | Dialectal Transformer | MARBERT (`UBC-NLP/MARBERT`, `configs/marbert.yaml`) | 163M | 128, 256, 512 |
+| **E6** | Multi-Genre Transformer | CAMeLBERT-MSA (`CAMeL-Lab/bert-base-arabic-camelbert-msa`, `configs/camelbert_msa.yaml`) | 110M | 128, 256, 512 |
+| **E7** | Multilingual Reference | XLM-RoBERTa-base (`xlm-roberta-base`, `configs/xlm_roberta.yaml`) | 278M | 128, 256, 512 |
+| **H1** | Hierarchical Architecture | `HierarchicalClassifier` (`src/models/hierarchical.py`, `configs/hierarchical.yaml`) with `[CLS]`/`[SEP]` chunk framing and permanently `.eval()` frozen encoder | 115M | $4 \times 256$ / 512 |
 
 ---
 
 ## 5. Controlled Training Protocol and Budget Equalization
 
-To ensure that performance variations are attributable strictly to generalization dynamics rather than compute or context discrepancies:
-
-- **Context Length Standardization:**
-  Each transformer architecture is evaluated at three discrete context lengths:
-  - 128 tokens
-  - 256 tokens
-  - 512 tokens
+- **Context Length Standardization:** Each transformer architecture is evaluated at discrete context lengths `{128, 256, 512}`.
 - **Training Budget Equalization:**
   - Standard training regime: 3 epochs with AdamW optimizer, initial learning rate $2.0 \times 10^{-5}$, linear warmup for 6% of total steps, cosine decay to zero.
-  - Subsample budget control: Fixed training subset of 50,000 articles and full-data regime to measure sample efficiency curves.
-  - Batch size: 16 (or effective batch size 32 via gradient accumulation steps = 2).
-  - Mixed precision: PyTorch native AMP (`torch.cuda.amp.autocast`).
-  - Early stopping: Patience = 3 epochs monitored on validation Macro-F1.
+  - Exact optimizer step schedule (`compute_total_optimizer_steps`): $\text{epochs} \times \lceil \text{num\_batches} / \text{grad\_accum\_steps} \rceil$, with incomplete final accumulation windows normalized by their exact micro-batch count in `Trainer.train_epoch()`.
+  - Stale checkpoint guard: `Trainer.train()` rejects runs where validation scores are NaN or non-improving rather than falling back to pre-existing checkpoints on disk.
 - **Random Seeds for Empirical Replication:**
-  All experiments must be executed across 5 fixed seeds:
   $$\mathcal{S} = [13, 42, 71, 101, 202]$$
-  Report mean and 95% bootstrap confidence interval across seeds.
 
 ---
 
-## 6. Diagnostic Probing Suite
+## 6. Diagnostic Probing Suite (`src/evaluation/probes.py`)
 
-To empirically verify the mechanism of shortcut learning, two diagnostic probes are implemented:
+Configured in [`configs/probes.yaml`](../configs/probes.yaml):
 
-### Probe 1: Text-to-Publisher Diagnostic Linear Probe
-- **Objective:** Quantify how much publisher identity is encoded in the representations learned by the credibility classifier.
-- **Methodology:**
-  1. Freeze the encoder backbone from credibility model $M$ (trained on Task A or Task B).
-  2. Extract representations $h(x) = \text{Encoder}(x)[\text{CLS}]$.
-  3. Train a multinomial logistic regression probe:
-     $$\hat{s} = \text{Softmax}(W_s h(x) + b_s), \quad s \in \{1, \dots, 134\}$$
-  4. Measure Top-1 Accuracy, Top-5 Accuracy, and Publisher Macro-F1 on held-out text from known publishers.
-- **Decision Rule:**
-  If the probe achieves Top-1 accuracy $> 0.80$ while credibility classification on Task B collapses, the model relies on publisher identity as a proxy for credibility.
+### Probe 1: In-Distribution Text-to-Publisher Linear Probe
+- **Target Variable:** Dataset `source` column (`publisher_id` resolved as an alias to `source`).
+- **Evaluation Contract:** Trained and evaluated strictly on held-out articles from **seen publishers present in the probe training set** (e.g., `random_split` train vs. test). Evaluating a closed-set publisher identity classifier on 100% unseen publisher classes (`source_disjoint`) is methodologically invalid and explicitly rejected by `run_publisher_probe()`.
+- **Metrics:** Top-1 Accuracy, Top-5 Accuracy, Macro-F1, and Cross-Entropy Loss.
+- **Interpretation:** Measures how strongly publisher-identifying signals are encoded in frozen representations; actual shortcut reliance for credibility decisions is established by comparing Task A (`random_split`) against Task B (`source_disjoint_split`).
 
 ### Probe 2: Text-to-Time Period Diagnostic Probe
-- **Objective:** Quantify temporal artifact retention in document representations.
-- **Methodology:**
-  Train a linear classifier to predict the publication quarter/year from frozen representations $h(x)$.
-  $$\hat{\tau} = \text{Softmax}(W_\tau h(x) + b_\tau)$$
+- **Target Variable:** `publication_quarter` derived from `published_date`.
+- **Methodology:** Ridge regression and multinomial logistic regression over frozen representations (`run_temporal_probe()`), reporting MSE, $R^2$, Accuracy, and Macro-F1.
 
 ---
 
-## 7. Feature Interventions and Ablation Suite
+## 7. Feature Interventions and Ablation Suite (`src/evaluation/interventions.py`)
 
-To establish causal dependence on surface markers, models are tested against four systematic interventions applied to the test set:
+Configured in [`configs/interventions.yaml`](../configs/interventions.yaml) and tested via `evaluate_interventions()`:
 
-1. **Publisher Metadata and Self-Mention Stripping:**
-   - Regex and gazetteer-based removal of publisher names, author bylines, and agency attributions (e.g., "رويترز", "أ ف ب", "اليوم السابع").
-2. **Named Entity Masking (NER Blindfold):**
-   - Masking person, organization, and geopolitical entity mentions using CAMeL Tools / Stanza Arabic NER models with `[MASK]` tokens.
-3. **Lexical Polarity and Stylistic Inversion:**
-   - Removal or neutral replacement of emotionally loaded subjective adjectives and sensationalist framing words identified via Arabic sentiment lexicons.
-4. **Headline vs. Full Text vs. Lead Paragraph Ablation:**
-   - Compare performance when input is restricted to:
-     - Headline only ($x_{\text{head}}$)
-     - First 100 words / lead paragraph ($x_{\text{lead}}$)
-     - Full article body ($x_{\text{body}}$)
+1. **Publisher Marker Stripping (`publisher_stripping`):** Regex removal of publisher names, author bylines, and agency attributions.
+2. **Boilerplate Stripping (`boilerplate_stripping`):** Removal of recurring social media prompts and footer disclaimers.
+3. **Named Entity Masking (`named_entity_masking`):** Masking person (`PERS`), organization (`ORG`), and location (`LOC`) mentions with `[MASK]` tokens.
+4. **Orthographic Normalization (`orthographic_normalization`):** Standardizing Alef, Ya, and Ta Marbuta forms and stripping diacritics.
+5. **Lexical Polarity Intervention (`polarity_inversion`):** Antonym inversion or neutral masking of assertion verbs and evaluative terms using the tracked lexicon [`data/lexicons/arabic_sentiment_lexicon.tsv`](../data/lexicons/arabic_sentiment_lexicon.tsv).
+6. **Structural Ablations (`structural_ablations`):** Comparing `headline_only`, `lead_paragraph_only` (first 100 words), `body_without_lead`, and `full_text`.
 
 ---
 
-## 8. Statistical Testing and Significance Protocol
-
-All experimental evaluations must adhere to the following statistical invariants:
+## 8. Statistical Testing and Significance Protocol (`src/evaluation/statistical.py`, `src/evaluation/bootstrap.py`)
 
 - **Cluster-Aware Group Bootstrap:**
-  - Number of bootstrap iterations: $B = 10,000$.
-  - Resampling unit: For Task B, resample at the publisher group level to model inter-publisher variance; for Task A, resample at the indivisible duplicate-cluster level.
-  - Confidence interval: 95% empirical percentile interval $[\hat{\theta}_{0.025}^*, \hat{\theta}_{0.975}^*]$.
-- **Paired Hypothesis Testing:**
-  - Test for significant differences between architectures $M_1$ and $M_2$ via paired bootstrap difference:
-    $$\Delta^* = \text{Macro-F1}(M_1)^* - \text{Macro-F1}(M_2)^*$$
-  - Compute two-tailed pseudo $p$-value:
-    $$p = 2 \cdot \min\left(\frac{1}{B}\sum_{b=1}^B \mathbb{I}(\Delta^{*b} > 0), \frac{1}{B}\sum_{b=1}^B \mathbb{I}(\Delta^{*b} \le 0)\right)$$
-- **Effect Size and Multiple Testing Correction:**
-  - Standardized effect size: Cohen's $d = \frac{\bar{\Delta}}{\sigma_{\Delta}}$.
-  - Multiple comparisons: Apply Bonferroni correction $\alpha_{\text{adjusted}} = \frac{0.05}{K}$, where $K$ is the number of pairwise model comparisons.
+  - Default iterations: $B = 10,000$ (`n_boot = 10000`).
+  - Resampling unit: Publisher group (`source`) for cross-source benchmarks; article / duplicate cluster for in-distribution benchmarks.
+  - Confidence interval: 95% empirical percentile interval $[\text{ci\_low}, \text{ci\_high}]$.
+- **Publisher-Level Metrics (`per_group_metrics`, `group_macro_average`):**
+  - Because each AFND publisher carries a single inherited credibility class, per-publisher three-class Macro-F1 can be degenerate. We report per-publisher accuracy (equivalent to single-class recall) and its unweighted mean across publishers (`group_accuracy_mean`) alongside global three-class Macro-F1.
+- **Paired Hypothesis Testing (`paired_model_comparison`):**
+  - Supports dynamic metric selection (`"macro_f1"`, `"weighted_f1"`, `"accuracy"`, `"balanced_accuracy"`, `"mcc"`, or custom callable).
+  - Two-sided finite-sample bootstrap pseudo-$p$-value:
+    $$p = \min\left(1, \; 2 \cdot \min\left(\frac{1 + \sum_{b=1}^B \mathbb{I}(\Delta^{*b} \le 0)}{B + 1}, \; \frac{1 + \sum_{b=1}^B \mathbb{I}(\Delta^{*b} \ge 0)}{B + 1}\right)\right)$$
+- **Effect Size Estimators and Multiple Testing Correction:**
+  - `bootstrap_standardized_diff`: $\Delta_{\text{point}} / \sigma_{\text{bootstrap}}$ (point difference divided by bootstrap standard error).
+  - `paired_cohens_dz`: $\bar{d}_u / s_{d_u}$, conventional paired Cohen's $d_z$ computed across paired publisher-group accuracy differences (or paired article correctness differences).
+  - Bonferroni family-wise error control: $\alpha_{\text{adjusted}} = \alpha / K$ (`bonferroni_correction`).
 
 ---
 
-## 9. Calibration and Uncertainty Assessment
+## 9. Calibration and Selective Prediction (`src/evaluation/calibration.py`)
 
-Model probability calibration must be tracked and reported alongside classification metrics:
-
-- **Expected Calibration Error (ECE):**
-  $$\text{ECE} = \sum_{m=1}^M \frac{|B_m|}{N} |\text{acc}(B_m) - \text{conf}(B_m)|$$
-  Computed with $M = 15$ equally spaced confidence bins.
-- **Maximum Calibration Error (MCE):**
-  $$\text{MCE} = \max_{m \in \{1,\dots,M\}} |\text{acc}(B_m) - \text{conf}(B_m)|$$
-- **Brier Score:**
-  $$\text{Brier} = \frac{1}{N} \sum_{i=1}^N \sum_{k=1}^K (p_{ik} - y_{ik})^2$$
-- **Post-Hoc Recalibration:**
-  Fit a single scalar parameter $T > 0$ on the validation partition via negative log-likelihood minimization (Temperature Scaling), and report post-recalibration ECE on the test partition.
+- **Expected Calibration Error (ECE) & Maximum Calibration Error (MCE):** Computed with $M = 15$ confidence bins.
+- **Brier Score:** Multi-class squared probability error.
+- **Post-Hoc Recalibration:** Validation-fitted temperature scaling (`fit_temperature`).
+- **Selective Risk-Coverage Curves (`risk_coverage_curve`):** Evaluates selective error rate (`risks`), coverage (`coverages`), and Area Under the Risk-Coverage Curve (`aurc`) across confidence abstention thresholds.
 
 ---
 
-## 10. Execution Matrix and Target Result Tables
+## 10. Implementation and Execution Status Matrix
 
-### Table 1: Primary Generalization Matrix (Macro-F1 with 95% Bootstrap CI)
-| Model | Context Length | Random Stratified (Task A) | Source-Disjoint (Task B) | Temporal Split | Source-Temporal Split |
+| Component | Proposed | Configured | Implemented | Unit/Integration Tested | Full-Corpus GPU Grid Executed |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Majority Baseline | N/A | Mean [CI] | Mean [CI] | Mean [CI] | Mean [CI] |
-| TF-IDF + Logistic Reg | Full | Mean [CI] | Mean [CI] | Mean [CI] | Mean [CI] |
-| BiGRU | 128 | Mean [CI] | Mean [CI] | Mean [CI] | Mean [CI] |
-| AraBERTv0.2-base | 128 | Mean [CI] | Mean [CI] | Mean [CI] | Mean [CI] |
-| AraBERTv0.2-base | 256 | Mean [CI] | Mean [CI] | Mean [CI] | Mean [CI] |
-| AraBERTv0.2-base | 512 | Mean [CI] | Mean [CI] | Mean [CI] | Mean [CI] |
-| MARBERT | 256 | Mean [CI] | Mean [CI] | Mean [CI] | Mean [CI] |
-| CAMeLBERT-MSA | 256 | Mean [CI] | Mean [CI] | Mean [CI] | Mean [CI] |
-| XLM-RoBERTa-base | 256 | Mean [CI] | Mean [CI] | Mean [CI] | Mean [CI] |
-
-### Table 2: Feature Intervention Ablations on AraBERT (Macro-F1 Drop $\Delta$)
-| Evaluation Regime | Unmodified Input | Stripped Metadata | Masked Entities (NER) | Polarity Inverted | Headline Only |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Random Stratified | Baseline | $\Delta_{\text{strip}}$ | $\Delta_{\text{NER}}$ | $\Delta_{\text{pol}}$ | $\Delta_{\text{head}}$ |
-| Source-Disjoint | Baseline | $\Delta_{\text{strip}}$ | $\Delta_{\text{NER}}$ | $\Delta_{\text{pol}}$ | $\Delta_{\text{head}}$ |
-
-### Table 3: Diagnostic Probing Accuracy on Frozen Backbones
-| Backbone Model | Training Split | Publisher Probe Top-1 Acc | Publisher Probe Top-5 Acc | Temporal Probe Acc |
-| :--- | :--- | :--- | :--- | :--- |
-| AraBERT (Untrained) | None | Baseline | Baseline | Baseline |
-| AraBERT (Task A Trained) | Random | Top-1 | Top-5 | Acc |
-| AraBERT (Task B Trained) | Source-Disjoint | Top-1 | Top-5 | Acc |
+| Canonical label mapping (`LABEL_TO_ID`) | Yes | Yes | Yes (`src/data/dataset.py`) | Yes (`tests/test_label_mapping.py`) | Ready |
+| DSU duplicate-safe random & source-disjoint splits | Yes | Yes (`configs/global.yaml`) | Yes (`src/data/splits.py`) | Yes (`tests/test_splits_duplicates.py`) | Ready |
+| Chronology-preserving temporal & source-temporal splits | Yes | Yes (`configs/global.yaml`) | Yes (`src/data/splits.py`) | Yes (`tests/test_temporal_splits.py`) | Ready |
+| Full 64-char SHA-256 partition fingerprinting | Yes | Yes | Yes (`src/data/splits.py`, `src/pipelines.py`) | Yes (`tests/test_fingerprint.py`) | Ready |
+| Paired teacher/student BiGRU distillation | Yes | Yes (`configs/distillation.yaml`) | Yes (`src/data/dataset.py`, `src/models/distillation.py`) | Yes (`tests/test_integration_pipeline.py`) | Pending GPU run |
+| Hierarchical `[CLS]`/`[SEP]` chunk encoder | Yes | Yes (`configs/hierarchical.yaml`) | Yes (`src/models/hierarchical.py`) | Yes (`tests/test_integration_pipeline.py`) | Pending GPU run |
+| Feature interventions & Arabic polarity lexicon | Yes | Yes (`configs/interventions.yaml`, `data/lexicons/arabic_sentiment_lexicon.tsv`) | Yes (`src/evaluation/interventions.py`) | Yes (`tests/test_integration_pipeline.py`) | Pending full AFND run |
+| Diagnostic publisher & temporal probes | Yes | Yes (`configs/probes.yaml`) | Yes (`src/evaluation/probes.py`) | Yes (`tests/test_integration_pipeline.py`) | Pending full AFND run |
+| Selective prediction risk-coverage & AURC | Yes | Yes (`configs/global.yaml`) | Yes (`src/evaluation/calibration.py`) | Yes (`tests/test_statistical.py`) | Pending full AFND run |
+| Cluster-aware 10k bootstrap, pseudo-$p$-value, $d_z$ | Yes | Yes (`configs/global.yaml`) | Yes (`src/evaluation/bootstrap.py`, `src/evaluation/statistical.py`) | Yes (`tests/test_statistical.py`) | Ready |

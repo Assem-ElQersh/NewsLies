@@ -15,7 +15,9 @@ env/
 .conda/
 
 # ── Dataset (download separately from Kaggle) ────────────────
-/data/
+/data/*
+!/data/lexicons/
+!/data/lexicons/**
 
 # ── NLTK data (auto-downloaded at runtime) ───────────────────
 nltk_data/

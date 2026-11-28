@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "artifact_type": "onnx_credibility_classifier",
+  "architecture": "classical_sequence_classifier",
+  "model_file": "model.onnx",
+  "model_sha256": "36d7d9d6f5d5f2a69f75fce72d30ad81a58c0ad728016414aae6a670956f2ff9",
+  "vocab_file": "vocab.json",
+  "vocab_sha256": "c9950526b0601aafec49c12d482909adbf2385b776ae8d1d0a892d5331d0c74c",
+  "stopwords_file": "stopwords.json",
+  "stopwords_sha256": "e50919d57ffec4f68c857be7dd6a95103353ac1f1b8fbd64cb6ccd1acd07e7e0",
+  "calibration_file": "calibration.json",
+  "hf_repo": "AZZOMA/newslies",
+  "hf_revision": "1b49c021d3f39ce11267b7e6cdcb4e68473cefe9",
+  "base_checkpoint": "aubmindlab/bert-base-arabertv02",
+  "max_length": 128,
+  "num_classes": 3,
+  "label_classes": [
+    "credible",
+    "not credible",
+    "undecided"
+  ],
+  "label_to_id": {
+    "credible": 0,
+    "not credible": 1,
+    "undecided": 2
+  },
+  "temperature": 1.0
+}

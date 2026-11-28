@@ -1,12 +1,16 @@
+import json
+import numpy as np
 import pandas as pd
 import pytest
 
-from src.data.splits import split_fingerprint
+from src.data.splits import fingerprint_partitions, split_fingerprint
+from src.pipelines import generate_splits
 
 
 def test_fingerprint_identical_partitions():
     """The mechanistic justification for this step is: confirming that identical
-    partition assignments and configurations evaluate to bitwise-identical SHA-256 fingerprints.
+    partition assignments and configurations evaluate to bitwise-identical 64-character
+    (256-bit) SHA-256 fingerprints.
     """
     df = pd.DataFrame({
         "article_id": ["art_1", "art_2", "art_3", "art_4"],
@@ -19,7 +23,7 @@ def test_fingerprint_identical_partitions():
     fp1 = split_fingerprint(df, extra=extra)
     fp2 = split_fingerprint(df.copy(), extra=extra)
     assert fp1 == fp2
-    assert len(fp1) == 32
+    assert len(fp1) == 64
 
 
 def test_fingerprint_reordered_rows_invariant():
@@ -30,7 +34,7 @@ def test_fingerprint_reordered_rows_invariant():
     df1 = pd.DataFrame({
         "article_id": ["art_1", "art_2", "art_3"],
         "split": ["train", "val", "test"],
-        "label": ["c", "nc", "u"],
+        "label": ["credible", "not credible", "undecided"],
     })
     df2 = df1.sample(frac=1.0, random_state=99).reset_index(drop=True)
 
@@ -46,7 +50,7 @@ def test_fingerprint_changed_article_membership():
     df1 = pd.DataFrame({
         "article_id": ["art_1", "art_2", "art_3"],
         "split": ["train", "val", "test"],
-        "label": ["c", "nc", "u"],
+        "label": ["credible", "not credible", "undecided"],
     })
     df2 = df1.copy()
     df2.at[0, "article_id"] = "art_999"
@@ -63,13 +67,13 @@ def test_fingerprint_swapped_split_membership():
     df1 = pd.DataFrame({
         "article_id": ["art_1", "art_2"],
         "split": ["train", "test"],
-        "label": ["c", "c"],
+        "label": ["credible", "credible"],
         "source": ["s1", "s1"],
     })
     df2 = pd.DataFrame({
         "article_id": ["art_1", "art_2"],
-        "split": ["test", "train"],  # Swapped assignments
-        "label": ["c", "c"],
+        "split": ["test", "train"],
+        "label": ["credible", "credible"],
         "source": ["s1", "s1"],
     })
 
@@ -85,7 +89,7 @@ def test_fingerprint_changed_configuration():
     df = pd.DataFrame({
         "article_id": ["art_1", "art_2"],
         "split": ["train", "val"],
-        "label": ["c", "nc"],
+        "label": ["credible", "not credible"],
     })
 
     fp1 = split_fingerprint(df, extra={"seed": 42})
@@ -113,3 +117,82 @@ def test_fingerprint_fallback_content_hash():
     fp1 = split_fingerprint(df1)
     fp2 = split_fingerprint(df2)
     assert fp1 != fp2, "Fingerprint must detect textual changes when article_id is absent."
+
+
+def test_fingerprint_requires_split_column_when_enforced():
+    """The mechanistic justification for this step is: ensuring that manifest builders
+    cannot accidentally fingerprint a DataFrame missing explicit split labels.
+    """
+    df = pd.DataFrame({"article_id": ["art_1", "art_2"], "label": ["credible", "not credible"]})
+    with pytest.raises(ValueError, match="explicit 'split' column"):
+        split_fingerprint(df, require_split_col=True)
+
+
+def test_generate_splits_manifest_encodes_all_partitions(tmp_path):
+    """The mechanistic justification for this step is: testing the full generate_splits()
+    pipeline end-to-end and verifying that split_manifest.json fingerprints encode all
+    three partitions (train, val, and test) rather than only train or unlabelled concatenations.
+    """
+    n = 180
+    base_date = pd.Timestamp("2023-01-01", tz="UTC")
+    labels_cycle = ["credible", "not credible", "undecided"]
+    sources = [f"source_{(i % 18) + 1}" for i in range(n)]
+    # Each source maps deterministically to one label
+    src_to_lbl = {f"source_{s}": labels_cycle[(s - 1) % 3] for s in range(1, 19)}
+    df = pd.DataFrame({
+        "article_id": [f"art_{i:04d}" for i in range(n)],
+        "source": sources,
+        "label": [src_to_lbl[s] for s in sources],
+        "title": [f"عنوان خبر رقم {i}" for i in range(n)],
+        "text": [f"نص تفصيلي للخبر رقم {i} لاختبار التجزئة الكاملة." for i in range(n)],
+        "published_date": [base_date + pd.Timedelta(days=i) for i in range(n)],
+        "dup_group_id": [None] * n,
+        "near_duplicate_cluster_id": [-1] * n,
+    })
+    annotated_file = tmp_path / "_annotated_full.parquet"
+    df.to_parquet(annotated_file, index=False)
+
+    manifest = generate_splits(
+        seed=42,
+        out_dir=str(tmp_path),
+        num_candidates=200,
+        class_tolerance=0.15,
+        annotated_path=str(annotated_file),
+        as_of_timestamp="2026-01-01T00:00:00Z",
+    )
+
+    manifest_file = tmp_path / "split_manifest.json"
+    metadata_file = tmp_path / "split_metadata.json"
+    assert manifest_file.exists()
+    assert metadata_file.exists()
+    saved_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+
+    for family, short in [
+        ("random", "rand"),
+        ("source_disjoint", "src"),
+        ("temporal", "tmp"),
+        ("source_temporal", "st"),
+    ]:
+        tr = pd.read_parquet(tmp_path / f"train_{short}.parquet")
+        va = pd.read_parquet(tmp_path / f"val_{short}.parquet")
+        te = pd.read_parquet(tmp_path / f"test_{short}.parquet")
+        expected_fp = fingerprint_partitions(
+            tr, va, te, extra=saved_manifest[family]["extra"]
+        )
+        actual_fp = saved_manifest[family]["fingerprint"]
+        assert len(actual_fp) == 64
+        assert actual_fp == expected_fp, f"Manifest fingerprint mismatch for {family}"
+
+        # Swapping one row between val and test MUST change the fingerprint
+        va_mut = va.copy()
+        te_mut = te.copy()
+        row_va = va_mut.iloc[[0]].copy()
+        row_te = te_mut.iloc[[0]].copy()
+        va_mut.iloc[0] = row_te.iloc[0]
+        te_mut.iloc[0] = row_va.iloc[0]
+        mutated_fp = fingerprint_partitions(
+            tr, va_mut, te_mut, extra=saved_manifest[family]["extra"]
+        )
+        assert mutated_fp != actual_fp, (
+            f"Swapping val and test membership failed to alter {family} fingerprint!"
+        )
