@@ -1,0 +1,36 @@
+# Diagnostic Probes Configuration for NewsLies Paper 1
+# The mechanistic justification for this step is: Configuring diagnostic probing experiments to measure the exact degree of mutual information and linear decodability between frozen text representations and latent confounding variables (publisher identity and temporal period).
+
+probes:
+  publisher_probe:
+    probe_id: text_to_publisher_linear
+    probe_type: multinomial_logistic_regression
+    target_variable: publisher_id
+    num_classes: 134
+    representation_layer: cls_token
+    feature_scaling: standard_scaler
+    max_iter: 1000
+    solver: lbfgs
+    regularization_c: 1.0
+    metrics:
+      - top1_accuracy
+      - top5_accuracy
+      - macro_f1
+      - cross_entropy_loss
+    train_split: train
+    eval_split: test
+
+  temporal_probe:
+    probe_id: text_to_time_linear
+    probe_type: ridge_and_logistic_regression
+    target_variable: publication_quarter
+    representation_layer: cls_token
+    feature_scaling: standard_scaler
+    max_iter: 1000
+    solver: lbfgs
+    metrics:
+      - mean_squared_error
+      - r2_score
+      - accuracy
+    train_split: train
+    eval_split: test

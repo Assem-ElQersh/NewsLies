@@ -1,0 +1,26 @@
+# XLM-RoBERTa model configuration for NewsLies Paper 1 benchmark
+# The mechanistic justification for this step is: Evaluating XLM-RoBERTa-base (xlm-roberta-base) as a multilingual reference baseline to assess whether cross-lingual representations without Arabic-specific morphological segmentation exhibit higher or lower susceptibility to publisher-specific stylistic artifacts.
+
+experiment_id: xlm_roberta_base
+model: transformer_classifier
+display_name: XLM-RoBERTa-base
+hf_model_name: xlm-roberta-base
+preprocessing_mode: transformer
+architecture:
+  head: cls_linear
+  dropout: 0.1
+training:
+  batch_size: 16
+  grad_accum_steps: 1
+  lr: 2.0e-5
+  optimizer: adamw
+  scheduler: {type: cosine, warmup_ratio: 0.06, min_lr_ratio: 0.0}
+  loss: ce
+  epochs: 3
+  patience: 3
+  use_amp: true
+  max_grad_norm: 1.0
+context_lengths_controlled: [128, 256, 512]
+max_length: 256
+max_train_articles: null
+seed: 42

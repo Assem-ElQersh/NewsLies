@@ -1,0 +1,34 @@
+# Feature Interventions and Ablations Configuration for NewsLies Paper 1
+# The mechanistic justification for this step is: Specifying causal intervention parameters to strip, mask, or ablate superficial features at test time, isolating whether model performance relies on publisher tokens, named entities, or structural text components.
+
+interventions:
+  publisher_stripping:
+    enabled: true
+    regex_patterns:
+      - "(?:رويترز|أ ف ب|سبوتنيك|اليوم السابع|الجزيرة|العربية|بي بي سي|وكالة أنباء|سانا|واس)"
+      - "(?:كتب|تقرير|متابعة|تصوير|تحرير)[:\\s]+[\\u0600-\\u06FF\\s]+"
+    replace_token: "[STRIPPED_SOURCE]"
+
+  named_entity_masking:
+    enabled: true
+    ner_model: "CAMeL-Lab/bert-base-arabic-camelbert-msa-ner"
+    target_entity_types:
+      - PERS
+      - ORG
+      - LOC
+    mask_token: "[MASK]"
+
+  polarity_inversion:
+    enabled: true
+    lexicon_path: "data/lexicons/arabic_sentiment_lexicon.tsv"
+    action: "mask"
+    mask_token: "[NEUTRAL]"
+
+  structural_ablations:
+    enabled: true
+    modes:
+      - headline_only
+      - lead_paragraph_only
+      - body_without_lead
+      - full_text
+    lead_paragraph_max_words: 100

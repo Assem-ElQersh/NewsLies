@@ -41,9 +41,8 @@ Thumbs.db
 kaggle.json
 
 # ── Temp / test artifacts ────────────────────────────────────
-test_*.py
-test_*.png
-*_REPORT.md
+/test_*.py
+/test_*.png
 *.log
 
 # NOTE: docs/ is intentionally tracked — it contains the

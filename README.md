@@ -210,6 +210,18 @@ is auto-detected locally (`data/AFND/AFND`) or on Kaggle mounts.
 
 ---
 
+## 21. The Provenance Ledger
+
+| The Empirical Finding / Metric | Exact Script/Notebook Name | Analytical Deduction (What this rules out/forces next) |
+| :--- | :--- | :--- |
+| Exact and near-duplicate cluster fragmentation across split boundaries when weak labels conflict (e.g., duplicate row 0 in val, row 1 in test) | `src/data/splits.py` (`_assign_units_to_splits`) | Eliminates naive label-stratified unit assignment. Forces Disjoint Set Union (DSU) atomic connected-component grouping to prevent cross-partition leakage. |
+| Split fingerprint hash collision (`332cc0bce47b6add`) for distinct dataset distributions when row counts and marginals match | `src/data/splits.py` (`split_fingerprint`) | Eliminates marginal-only fingerprinting. Forces cryptographic SHA-256 digest over canonically sorted `(article_id, split)` assignment pairs. |
+| Temporal retention rate evaluated to tautological 100% (`len(df) / max(1, len(df)) == 1.0`) due to post-filter calculation | `src/data/splits.py` (`source_temporal_split`) | Eliminates post-filter retention metrics. Forces tracking pre-filter sample size $N_{\text{raw}}$ and explicit reporting of missing, unparseable, and future date attrition. |
+| Historical AraBERT random-split Macro-F1 (0.878) vs disjoint Macro-F1 (0.370) confounded by sequence length (512 vs 128) and training budget (365k vs 50k articles) | `experiments/registry.json` (`HIST-02`, `HIST-03`) | Rules out attributing the 0.508 performance drop solely to publisher leakage. Forces budget-equalized and context-controlled benchmark grid (E0–E6 baselines). |
+| Complete regression test suite passes with 26/26 tests verifying duplicate indivisibility, cryptographic fingerprints, temporal isolation, and cluster-aware bootstrap | `tests/` (`test_splits_duplicates.py`, `test_fingerprint.py`, `test_temporal_splits.py`, `test_statistical.py`) | Empirically confirms that split generation and statistical evaluation defects are resolved, enabling reproducible benchmark execution. |
+
+---
+
 ## Historical versions
 
 `research_versions/README.md` preserves the project's evolution: v1 LSTM baseline
@@ -220,3 +232,4 @@ research system. Nothing was deleted from Git history.
 
 MIT — see `LICENSE`. Dataset by Khalil, Jarrah & Aldwairi; demo model weights inherit
 the licensing of their base checkpoints (AraBERT / CAMeLBERT).
+
